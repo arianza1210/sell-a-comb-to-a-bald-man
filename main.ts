@@ -12,28 +12,36 @@ import { join } from 'node:path';
 const MAX_CHARS = 199;
 
 // Count characters the way the gate does, not UTF-16 code units.
-const graphemes = (s: string): number => [...s].length;
+const countChars = (s: string): number => [...s].length;
 
 const source = new URL('./entry.txt', import.meta.url);
-const raw = readFileSync(source, 'utf8');
+const bytes = readFileSync(source);
+
+// Decode strictly: readFileSync(..., 'utf8') would quietly turn bad bytes into U+FFFD and ship them.
+let raw: string;
+try {
+  raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+} catch {
+  console.error('refused: entry.txt is not valid UTF-8, so the gate could read it as mojibake');
+  process.exit(1);
+}
 
 // Normalise line endings, then drop the single trailing newline a text file normally carries.
 const line = raw.replace(/\r\n?/g, '\n').replace(/\n$/, '');
 
-const characters = graphemes(line);
 const problems: string[] = [];
 
 if (line.trim() === '') {
   problems.push('entry is empty or only white space; the gate wants actual text');
 }
-if (characters > MAX_CHARS) {
-  problems.push(`entry is ${characters} characters; the gate allows at most ${MAX_CHARS}`);
+if (countChars(line) > MAX_CHARS) {
+  problems.push(`entry is ${countChars(line)} characters; the gate allows at most ${MAX_CHARS}`);
 }
 if (line.includes('\n')) {
   problems.push('entry spans more than one line; the gate wants a single line');
 }
-// Control characters would survive a naive length check but read as garbage in a browser.
-if (/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/.test(line)) {
+// Control characters survive a naive length check but read as garbage once rendered.
+if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(line)) {
   problems.push('entry contains control characters; the gate may read it as not text');
 }
 
@@ -49,4 +57,4 @@ mkdirSync(outputDir, { recursive: true });
 const target = join(outputDir, 'entry.txt');
 writeFileSync(target, `${line}\n`, 'utf8');
 
-console.error(`accepted: ${characters}/${MAX_CHARS} characters -> ${target}`);
+console.error(`accepted: ${countChars(line)}/${MAX_CHARS} characters (${Buffer.byteLength(line, 'utf8')} bytes) -> ${target}`);
